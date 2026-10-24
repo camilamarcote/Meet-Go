@@ -58,12 +58,12 @@ router.get("/status/:ticketId", async (req, res) => {
 });
 
 // ========================================================
-// 🟣 CREAR TICKETS EN LOTE (SOPORTA CANTIDADES MÚLTIPLES)
+// 🟣 CREAR TICKETS EN LOTE (SOPORTA CANTIDADES MÚLTIPLES Y PRECIO AJUSTADO)
 // ========================================================
 router.post("/events/:eventId/tickets", protectOptional, async (req, res) => {
   try {
     const { eventId } = req.params;
-    const { guestEmail, guestName, guestPhone, isGuest, quantity } = req.body;
+    const { guestEmail, guestName, guestPhone, isGuest, quantity, overridePrice } = req.body;
 
     const cantidadAComprar = parseInt(quantity) || 1;
 
@@ -92,8 +92,14 @@ router.post("/events/:eventId/tickets", protectOptional, async (req, res) => {
       );
     }
 
-    // 🎯 ASIGNACIÓN DEFINITIVA DEL PRECIO
-    const precioFinal = esSuscriptorValido ? (evento.altPrice ?? 0) : (evento.price ?? 0);
+    // 🎯 ASIGNACIÓN DEFINITIVA DEL PRECIO:
+    // Si la llamada frontend pasa un 'overridePrice' (precio con descuento de cupón/suscriptor), lo priorizamos.
+    let precioFinal = evento.price ?? 0;
+    if (overridePrice !== undefined && overridePrice !== null) {
+      precioFinal = Number(overridePrice);
+    } else if (esSuscriptorValido) {
+      precioFinal = evento.altPrice ?? 0;
+    }
 
     // 🛒 ID DE CARRITO ÚNICO
     const idLoteCompra = crypto.randomBytes(12).toString("hex");
@@ -189,7 +195,7 @@ router.post("/events/:eventId/tickets", protectOptional, async (req, res) => {
       });
     }
 
-    console.log(`✅ [BACKEND] Creados con éxito ${cantidadAComprar} tickets (Pendientes de pago) para lote: ${idLoteCompra}`);
+    console.log(`✅ [BACKEND] Creados con éxito ${cantidadAComprar} tickets (Monto unitario: $${precioFinal}) para lote: ${idLoteCompra}`);
 
     return res.status(201).json({ tickets: ticketsCreados });
 

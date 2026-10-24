@@ -26,7 +26,6 @@ window.validateCouponCode = async function(eventPriceBase) {
     try {
         couponFeedback.innerHTML = `<span class="text-muted">Validando cupón...</span>`;
 
-        // 🔍 AQUÍ ESTABA EL ERROR: Faltaban los headers con el token
         const currentUser = JSON.parse(localStorage.getItem("currentUser"));
         const token = currentUser?.token;
 
@@ -35,7 +34,7 @@ window.validateCouponCode = async function(eventPriceBase) {
 
         const res = await fetch(`${API_URL}/api/events/${eventId}/validate-coupon`, {
             method: "POST",
-            headers: headers, // 👈 Pasamos los headers con el token
+            headers: headers,
             body: JSON.stringify({ couponCode: code })
         });
 
@@ -99,7 +98,7 @@ async function processPurchase(eventId, btnElement, userData) {
         const headers = { "Content-Type": "application/json" };
         if (token) headers["Authorization"] = `Bearer ${token}`;
 
-        // Si se usó un cupón válido, canjearlo primero en el backend
+        // Si se usó un cupón válido, canjearlo en el backend
         if (appliedCouponCode) {
             await fetch(`${API_URL}/api/events/${eventId}/redeem-coupon`, {
                 method: "POST",
@@ -107,6 +106,17 @@ async function processPurchase(eventId, btnElement, userData) {
                 body: JSON.stringify({ couponCode: appliedCouponCode })
             });
         }
+
+        // 🧮 CALCULAR EL PRECIO UNITARIO REAL CON DESCUENTOS APLICADOS
+        const basePrice = Number(window.currentEventBasePrice) || 0;
+        let unitPriceToPay = isSubscriber ? currentEventAltPrice : basePrice;
+
+        if (appliedDiscount > 0) {
+            unitPriceToPay = unitPriceToPay - (unitPriceToPay * (appliedDiscount / 100));
+        }
+
+        // Evitar números negativos
+        if (unitPriceToPay < 0) unitPriceToPay = 0;
 
         const ticketPayload = {
             guestEmail: userData.email,
@@ -116,6 +126,7 @@ async function processPurchase(eventId, btnElement, userData) {
             quantity: userData.quantity,
             isSubscriber: isSubscriber,
             chosenPriceType: isSubscriber ? "altPrice" : "price",
+            overridePrice: unitPriceToPay, // 👈 Se envía el precio unitario final ajustado
             couponUsed: appliedCouponCode || null
         };
 
@@ -208,6 +219,7 @@ async function loadEventInfo() {
 
         const event = await res.json();
         const basePrice = Number(event.price) || 0;
+        window.currentEventBasePrice = basePrice;
         currentEventAltPrice = (event.altPrice !== undefined && event.altPrice !== null) ? Number(event.altPrice) : 0; 
 
         const savedUser = JSON.parse(localStorage.getItem("currentUser"));
@@ -286,6 +298,7 @@ async function loadEventInfo() {
             if (appliedDiscount > 0) {
                 finalPrice = finalPrice - (finalPrice * (appliedDiscount / 100));
             }
+            if (finalPrice < 0) finalPrice = 0;
 
             let buttonText = "";
             let buttonClass = "btn-success";
