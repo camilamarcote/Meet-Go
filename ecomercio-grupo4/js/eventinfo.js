@@ -283,7 +283,7 @@ async function loadEventInfo() {
                     <div class="mb-3 p-3 border rounded bg-white shadow-sm">
                         <label class="form-label fw-bold text-dark small">🎟️ ¿Tenés un código de descuento o cupón de marca aliada?</label>
                         <div class="input-group">
-                            <input type="text" id="userCouponInput" class="form-control text-uppercase" placeholder="Ej: SOCIALRUN" value="${appliedCouponCode}">
+                            <input type="text" id="userCouponInput" class="form-control text-uppercase" value="${appliedCouponCode}">
                             <button class="btn btn-outline-secondary" type="button" onclick="validateCouponCode(${basePrice})">Aplicar</button>
                         </div>
                         <div id="couponFeedback" class="mt-2 small">
