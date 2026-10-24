@@ -5,8 +5,55 @@ const eventId = params.get("id");
 const eventDetails = document.getElementById("eventDetails");
 
 // Variables globales de estado
-let maxAvailableQuantity = 2; // Límite por defecto
-let currentEventAltPrice = 0;   // Guarda el precio alternativo dinámicamente
+let maxAvailableQuantity = 2; 
+let currentEventAltPrice = 0; 
+let appliedDiscount = 0;        // 🏷️ Porcentaje o monto de descuento aplicado
+let appliedCouponCode = "";     // 🏷️ Código de cupón activo
+
+/* ========================================================
+    🏷️ VALIDAR CUPÓN INGRESADO POR EL USUARIO
+======================================================== */
+window.validateCouponCode = async function(eventPriceBase) {
+    const couponInput = document.getElementById("userCouponInput");
+    const couponFeedback = document.getElementById("couponFeedback");
+    const code = couponInput ? couponInput.value.trim() : "";
+
+    if (!code) {
+        couponFeedback.innerHTML = `<span class="text-danger">Ingresá un código de cupón.</span>`;
+        return;
+    }
+
+    try {
+        couponFeedback.innerHTML = `<span class="text-muted">Validando cupón...</span>`;
+
+        const res = await fetch(`${API_URL}/api/events/${eventId}/validate-coupon`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ couponCode: code })
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+            throw new Error(data.message || "Cupón inválido");
+        }
+
+        if (data.valid) {
+            appliedDiscount = data.discount; // Porcentaje de descuento
+            appliedCouponCode = code.toUpperCase();
+            
+            couponFeedback.innerHTML = `<span class="text-success fw-bold">✅ ¡Cupón aplicado! ${appliedDiscount}% de descuento.</span>`;
+            
+            // Recargar o actualizar la interfaz de pago con el precio recalculado
+            loadEventInfo(); 
+        }
+
+    } catch (error) {
+        appliedDiscount = 0;
+        appliedCouponCode = "";
+        couponFeedback.innerHTML = `<span class="text-danger">❌ ${error.message}</span>`;
+    }
+}
 
 /* ========================================================
     💳 DISPARADOR DE COMPRA DIRECTO (Sin modal)
@@ -14,13 +61,11 @@ let currentEventAltPrice = 0;   // Guarda el precio alternativo dinámicamente
 window.payEvent = async function(eventId, btnElement) {
     const savedUser = JSON.parse(localStorage.getItem("currentUser"));
 
-    // Guardrail de seguridad: Si por alguna razón no hay sesión, redirigir al login
     if (!savedUser || (!savedUser.token && !savedUser.email)) {
         window.location.href = `login.html?redirect=${encodeURIComponent(window.location.href)}`;
         return;
     }
 
-    // Obtener la cantidad seleccionada desde el desplegable sobre el botón
     const qtySelect = document.getElementById("ticketQuantitySelect");
     const quantity = qtySelect ? (parseInt(qtySelect.value) || 1) : 1;
 
@@ -48,7 +93,14 @@ async function processPurchase(eventId, btnElement, userData) {
         const headers = { "Content-Type": "application/json" };
         if (token) headers["Authorization"] = `Bearer ${token}`;
 
-        console.log(`📡 Registrando entrada en base de datos...`);
+        // Si se usó un cupón válido, canjearlo primero en el backend
+        if (appliedCouponCode) {
+            await fetch(`${API_URL}/api/events/${eventId}/redeem-coupon`, {
+                method: "POST",
+                headers: headers,
+                body: JSON.stringify({ couponCode: appliedCouponCode })
+            });
+        }
 
         const ticketPayload = {
             guestEmail: userData.email,
@@ -57,7 +109,8 @@ async function processPurchase(eventId, btnElement, userData) {
             isGuest: false, 
             quantity: userData.quantity,
             isSubscriber: isSubscriber,
-            chosenPriceType: isSubscriber ? "altPrice" : "price"
+            chosenPriceType: isSubscriber ? "altPrice" : "price",
+            couponUsed: appliedCouponCode || null
         };
 
         const resTicket = await fetch(`${API_URL}/api/tickets/events/${eventId}/tickets`, {
@@ -75,22 +128,6 @@ async function processPurchase(eventId, btnElement, userData) {
 
         if (!resTicket.ok) {
             throw new Error(ticketData.message || "Error al generar los tickets");
-        }
-
-        // Si es suscriptor y el evento es costo 0 para suscriptores
-        if (isSubscriber && currentEventAltPrice === 0) {
-            if (btnElement) {
-                btnElement.innerText = "Cupos Reservados 🔒";
-                btnElement.className = "btn btn-secondary btn-lg w-100 py-3 fw-bold shadow-sm";
-                btnElement.disabled = true;
-            }
-            
-            alert(`🎉 ¡Tus ${userData.quantity} entrada(s) gratuita(s) han sido reservadas con éxito! Revisa tu correo electrónico.`);
-            
-            setTimeout(() => {
-                window.location.reload();
-            }, 800);
-            return; 
         }
 
         const targetTickets = ticketData.tickets || [ticketData.ticket];
@@ -198,7 +235,6 @@ async function loadEventInfo() {
         if (isSoldOut) {
             actionAreaHtml = `<button class="btn btn-secondary btn-lg w-100 py-3 fw-bold shadow-sm" disabled>Cupos Cerrados 🔒</button>`;
         } else if (!isLoggedIn) {
-            // 🔴 CASO 1: USUARIO SIN SESIÓN INICIADA
             actionAreaHtml = `
                 <div class="text-center p-3 bg-light border rounded-3 shadow-sm mb-2">
                     <p class="text-muted small mb-2">Para adquirir entradas debes estar registrado e iniciar sesión con tu cuenta.</p>
@@ -208,8 +244,6 @@ async function loadEventInfo() {
                 </div>
             `;
         } else {
-            // 🟢 CASO 2: USUARIO CON SESIÓN INICIADA
-            // A) Generar el selector desplegable de cantidad
             let optionsHtml = "";
             for (let i = 1; i <= maxAvailableQuantity; i++) {
                 optionsHtml += `<option value="${i}">${i} ${i === 1 ? 'entrada' : 'entradas'}</option>`;
@@ -224,24 +258,47 @@ async function loadEventInfo() {
                 </div>
             `;
 
-            // B) Generar el botón según su rol de suscriptor/precio
+            // 🏷️ Sección visual del cupón si el evento tiene uno configurado
+            let couponSectionHtml = "";
+            if (event.couponCode) {
+                couponSectionHtml = `
+                    <div class="mb-3 p-3 border rounded bg-white shadow-sm">
+                        <label class="form-label fw-bold text-dark small">🎟️ ¿Tenés un código de descuento o cupón de marca aliada?</label>
+                        <div class="input-group">
+                            <input type="text" id="userCouponInput" class="form-control text-uppercase" placeholder="Ej: SOCIALRUN" value="${appliedCouponCode}">
+                            <button class="btn btn-outline-secondary" type="button" onclick="validateCouponCode(${basePrice})">Aplicar</button>
+                        </div>
+                        <div id="couponFeedback" class="mt-2 small">
+                            ${appliedCouponCode ? `<span class="text-success fw-bold">✅ Cupón ${appliedCouponCode} activo (${appliedDiscount}% OFF)</span>` : ''}
+                        </div>
+                    </div>
+                `;
+            }
+
+            // Calcular precio final aplicando descuento de cupón si existe
+            let finalPrice = isSubscriber ? currentEventAltPrice : basePrice;
+            if (appliedDiscount > 0) {
+                finalPrice = finalPrice - (finalPrice * (appliedDiscount / 100));
+            }
+
             let buttonText = "";
             let buttonClass = "btn-success";
 
             if (isSubscriber) {
-                if (currentEventAltPrice === 0) {
+                if (finalPrice === 0) {
                     buttonText = "Obtener Entrada Gratuita";
                 } else {
-                    buttonText = `Comprar Entrada - $${currentEventAltPrice}`;
+                    buttonText = `Comprar Entrada - $${finalPrice.toFixed(2)}`;
                     buttonClass = "btn-warning text-dark";
                 }
             } else {
-                const textPriceGral = basePrice === 0 ? 'Gratis' : `$${basePrice}`;
+                const textPriceGral = finalPrice === 0 ? 'Gratis' : `$${finalPrice.toFixed(2)}`;
                 buttonText = `Comprar Entrada General - ${textPriceGral}`;
             }
 
             actionAreaHtml = `
                 ${quantitySelectorHtml}
+                ${couponSectionHtml}
                 <button class="btn ${buttonClass} btn-lg w-100 py-3 fw-bold text-uppercase shadow-sm" onclick="payEvent('${event._id}', this)">
                     ${buttonText}
                 </button>

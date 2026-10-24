@@ -1,19 +1,24 @@
 // =============================
 // 🌐 API BASE
-// =============================
+// ============================= 
 const API_URL = "https://api.meetandgouy.com";
 
 const eventForm = document.getElementById("eventForm");
 const departmentSelect = document.getElementById("eventDepartment");
 const neighborhoodSelect = document.getElementById("eventNeighborhood");
 
-// Nuevos selectores añadidos para franja etaria, cupos y precios
+// Selectores añadidos para franja etaria, cupos y precios
 const ageRangeSelect = document.getElementById("eventAgeRange");
 const hasCapacityLimitSelect = document.getElementById("eventHasCapacityLimit");
 const maxCapacityInput = document.getElementById("eventMaxCapacity");
 const capacityGroupContainer = document.getElementById("capacityGroupContainer");
 const eventPrice = document.getElementById("eventPrice");
-const eventAltPrice = document.getElementById("eventAltPrice"); // Selector capturado correctamente
+const eventAltPrice = document.getElementById("eventAltPrice");
+
+// 🎟️ Nuevos selectores para Cupones de Descuento
+const eventCouponCode = document.getElementById("eventCouponCode");
+const eventCouponDiscount = document.getElementById("eventCouponDiscount");
+const eventCouponMaxUses = document.getElementById("eventCouponMaxUses");
 
 // =============================
 // 🔐 CONTROL DE USUARIO
@@ -119,9 +124,16 @@ eventForm.addEventListener("submit", async (e) => {
     formData.append("maxCapacity", Number(maxCapacityInput.value));
   }
 
-  // 👑 PRECIO ALTERNATIVO (CORREGIDO: validación dinámica del elemento del DOM)
+  // 👑 PRECIO ALTERNATIVO
   if (eventAltPrice && eventAltPrice.value.trim() !== "") {
     formData.append("altPrice", Number(eventAltPrice.value));
+  }
+
+  // 🏷️ CUPÓN DE DESCUENTO (Nuevo)
+  if (eventCouponCode && eventCouponCode.value.trim() !== "") {
+    formData.append("couponCode", eventCouponCode.value.trim().toUpperCase());
+    formData.append("couponDiscount", Number(eventCouponDiscount.value) || 0);
+    formData.append("couponMaxUses", Number(eventCouponMaxUses.value) || 1);
   }
 
   // Imagen del evento

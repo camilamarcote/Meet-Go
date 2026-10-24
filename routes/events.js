@@ -96,7 +96,77 @@ router.get("/public/:id", async (req, res) => {
 });
 
 // =============================
-// 🟣 CREAR EVENTO MODIFICADO
+// 🏷️ VALIDAR CUPÓN DE UN EVENTO
+// =============================
+router.post("/:id/validate-coupon", protect, async (req, res) => {
+  try {
+    const { couponCode } = req.body;
+    const event = await Event.findById(req.params.id);
+
+    if (!event) {
+      return res.status(404).json({ message: "Evento no encontrado" });
+    }
+
+    if (!event.couponCode || event.couponCode.toUpperCase() !== couponCode?.trim().toUpperCase()) {
+      return res.status(400).json({ valid: false, message: "Cupón no válido para este evento" });
+    }
+
+    if (event.couponUsedCount >= event.couponMaxUses) {
+      return res.status(400).json({ valid: false, message: "Este cupón ya ha alcanzado el límite de usos" });
+    }
+
+    res.json({
+      valid: true,
+      discount: event.couponDiscount,
+      message: "Cupón aplicado con éxito"
+    });
+
+  } catch (error) {
+    console.error("❌ Error validando cupón:", error);
+    res.status(500).json({ message: "Error al validar el cupón" });
+  }
+});
+
+// =============================
+// 🎟️ CANJEAR / APLICAR CUPÓN (RESERVA DE TICKET)
+// =============================
+router.post("/:id/redeem-coupon", protect, async (req, res) => {
+  try {
+    const { couponCode } = req.body;
+    const event = await Event.findById(req.params.id);
+
+    if (!event) {
+      return res.status(404).json({ message: "Evento no encontrado" });
+    }
+
+    if (!event.couponCode || event.couponCode.toUpperCase() !== couponCode?.trim().toUpperCase()) {
+      return res.status(400).json({ message: "Cupón inválido" });
+    }
+
+    // Verificar si quedan usos disponibles
+    if (event.couponUsedCount >= event.couponMaxUses) {
+      return res.status(400).json({ message: "El cupón ha agotado sus usos disponibles" });
+    }
+
+    // Incrementar contador de usos y tickets vendidos
+    event.couponUsedCount = (event.couponUsedCount || 0) + 1;
+    event.ticketsSold = (event.ticketsSold || 0) + 1;
+
+    await event.save();
+
+    res.json({
+      message: "Cupón canjeado e inscripción registrada exitosamente",
+      remainingUses: event.couponMaxUses - event.couponUsedCount
+    });
+
+  } catch (error) {
+    console.error("❌ Error al canjear cupón:", error);
+    res.status(500).json({ message: "Error procesando la solicitud" });
+  }
+});
+
+// =============================
+// 🟣 CREAR EVENTO MODIFICADO (CON SOPORTE DE CUPÓN)
 // =============================
 router.post(
   "/",
@@ -107,22 +177,25 @@ router.post(
   ]),
   async (req, res) => {
     try {
-      // Destructuramos las nuevas variables enviadas desde el frontend
       const {
         name,
         description,
         category,
         department,
-        neighborhood,      // 📍 Añadido
-        ageRange,          // 👶 Añadido
-        hasCapacityLimit,  // 🎟️ Añadido
-        maxCapacity,       // 🎟️ Añadido
+        neighborhood,
+        ageRange,
+        hasCapacityLimit,
+        maxCapacity,
         date,
         time,
         price,
-        altPrice,          // 💰 Añadido (Opcional)
+        altPrice,
         whatsappLink,
-        groupMembersCount
+        groupMembersCount,
+        // 🏷️ Parámetros del Cupón
+        couponCode,
+        couponDiscount,
+        couponMaxUses
       } = req.body;
 
       let imageUrl = "";
@@ -162,15 +235,22 @@ router.post(
         description,
         category,
         department,
-        neighborhood,                                       // Guardamos barrio
-        ageRange: ageRange || "sin_limite",                // Fallback por seguridad
-        hasCapacityLimit: hasCapacityLimit === "true",     // Viene como String, convertimos a Boolean
+        neighborhood,
+        ageRange: ageRange || "sin_limite",
+        hasCapacityLimit: hasCapacityLimit === "true",
         maxCapacity: hasCapacityLimit === "true" ? (Number(maxCapacity) || 0) : 0, 
-        ticketsSold: 0,                                    // Empezamos limpio en cero
+        ticketsSold: 0,
         date,
         time,
         price: Number(price) || 0,
-        altPrice: altPrice ? Number(altPrice) : undefined, // Guardamos precio alternativo si existe
+        altPrice: altPrice ? Number(altPrice) : undefined,
+        
+        // 🎟️ Campos de Cupón
+        couponCode: couponCode ? couponCode.trim().toUpperCase() : undefined,
+        couponDiscount: couponDiscount ? Number(couponDiscount) : 0,
+        couponMaxUses: couponMaxUses ? Number(couponMaxUses) : 1, // Por defecto 1 solo uso
+        couponUsedCount: 0, // Inicia con 0 usos
+        
         image: imageUrl,
         whatsappLink,
         whatsappQR: qrUrl,

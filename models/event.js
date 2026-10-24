@@ -8,10 +8,10 @@ const eventSchema = new mongoose.Schema(
     
     // 📍 UBICACIÓN Y SEGMENTACIÓN GEOGRÁFICA
     department: { type: String, trim: true },
-    neighborhood: { type: String, trim: true, default: "" }, // 👈 Añadido para el control de barrios/localidades
+    neighborhood: { type: String, trim: true, default: "" },
 
     // 👶 FRANJA ETARIA
-    ageRange: { type: String, default: "sin_limite" }, // 👈 Añadido para segmentación de edad ("sin_limite", "18-25", etc.)
+    ageRange: { type: String, default: "sin_limite" },
 
     date: { type: String, trim: true },
     time: { type: String, trim: true },
@@ -22,12 +22,18 @@ const eventSchema = new mongoose.Schema(
       default: 0,
       min: 0
     },
-    altPrice: { type: Number }, // 👈 Añadido por si manejas un precio alternativo en el futuro
+    altPrice: { type: Number },
 
     // 🎟️ GESTIÓN Y CONTROL DE CUPOS DINÁMICOS
-    hasCapacityLimit: { type: Boolean, default: false }, // 👈 Define si el evento tiene tope de personas
-    maxCapacity: { type: Number, default: 0 },          // 👈 Cantidad máxima de lugares permitidos
-    ticketsSold: { type: Number, default: 0 },          // 👈 Contador automático que alimenta la resta del front
+    hasCapacityLimit: { type: Boolean, default: false },
+    maxCapacity: { type: Number, default: 0 },
+    ticketsSold: { type: Number, default: 0 },
+
+    // 🏷️ CAMPOS DE CUPÓN DE DESCUENTO (Nuevos)
+    couponCode: { type: String, trim: true, uppercase: true },
+    couponDiscount: { type: Number, default: 0, min: 0, max: 100 },
+    couponMaxUses: { type: Number, default: 1 },
+    couponUsedCount: { type: Number, default: 0 },
 
     image: { type: String, default: "/img/default_event.jpg" },
 
@@ -37,7 +43,7 @@ const eventSchema = new mongoose.Schema(
 
     // 📊 Info opcional
     groupMembersCount: { type: Number, default: 0 },
-    isActive: { type: Boolean, default: true } // Asegura compatibilidad con tu filtro de eventos públicos activos
+    isActive: { type: Boolean, default: true }
   },
   { timestamps: true }
 );
