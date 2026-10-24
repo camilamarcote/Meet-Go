@@ -26,9 +26,16 @@ window.validateCouponCode = async function(eventPriceBase) {
     try {
         couponFeedback.innerHTML = `<span class="text-muted">Validando cupón...</span>`;
 
+        // 🔍 AQUÍ ESTABA EL ERROR: Faltaban los headers con el token
+        const currentUser = JSON.parse(localStorage.getItem("currentUser"));
+        const token = currentUser?.token;
+
+        const headers = { "Content-Type": "application/json" };
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+
         const res = await fetch(`${API_URL}/api/events/${eventId}/validate-coupon`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: headers, // 👈 Pasamos los headers con el token
             body: JSON.stringify({ couponCode: code })
         });
 
@@ -39,12 +46,11 @@ window.validateCouponCode = async function(eventPriceBase) {
         }
 
         if (data.valid) {
-            appliedDiscount = data.discount; // Porcentaje de descuento
+            appliedDiscount = data.discount; 
             appliedCouponCode = code.toUpperCase();
             
             couponFeedback.innerHTML = `<span class="text-success fw-bold">✅ ¡Cupón aplicado! ${appliedDiscount}% de descuento.</span>`;
             
-            // Recargar o actualizar la interfaz de pago con el precio recalculado
             loadEventInfo(); 
         }
 
