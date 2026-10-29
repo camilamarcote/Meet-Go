@@ -41,7 +41,7 @@ router.get("/public/subscription-status/:id", async (req, res) => {
 });
 
 /* =============================
-   👤 PERFIL
+   👤 PERFIL (Sincronizado con isSubscriber)
 ============================= */
 router.get("/me", protect, async (req, res) => {
   try {
@@ -49,7 +49,12 @@ router.get("/me", protect, async (req, res) => {
     if (!user) {
       return res.status(404).json({ message: "Usuario no encontrado" });
     }
-    res.json(user);
+
+    // Convertimos a objeto plano para inyectar la bandera de suscriptor calculada si hace falta
+    const userObj = user.toObject();
+    userObj.isSubscriber = userObj.isSubscriber === true || userObj.subscription?.isActive === true;
+
+    res.json(userObj);
   } catch (error) {
     console.error("❌ Get profile error:", error);
     res.status(500).json({ message: "Error al obtener perfil" });
@@ -151,6 +156,7 @@ router.post("/register", upload.single("profileImage"), async (req, res) => {
       profileImage: profileImageUrl,
       isVerified: true,
       roles: ["user"],
+      isSubscriber: false, // 👈 Inicializado explícitamente
       subscription: { isActive: false },
       experienceProfile: {
         completed: false,
@@ -174,7 +180,8 @@ router.post("/register", upload.single("profileImage"), async (req, res) => {
         phone: user.phone,
         profileImage: user.profileImage,
         roles: user.roles,
-        subscription: user.subscription
+        subscription: user.subscription,
+        isSubscriber: false // 👈 Sincronizado para el navegador
       }
     });
   } catch (error) {
@@ -209,6 +216,9 @@ router.post("/login", async (req, res) => {
 
     const token = generateToken(foundUser);
 
+    // 🎯 Bandera unificada para evaluar si tiene suscripción activa o rol admin
+    const activeSubscriberStatus = foundUser.isSubscriber === true || foundUser.subscription?.isActive === true || foundUser.roles?.includes("admin");
+
     res.json({
       token,
       user: {
@@ -222,7 +232,8 @@ router.post("/login", async (req, res) => {
         profileImage: foundUser.profileImage,
         isOrganizer: foundUser.isOrganizer,
         roles: foundUser.roles,
-        subscription: foundUser.subscription
+        subscription: foundUser.subscription,
+        isSubscriber: activeSubscriberStatus // 👈 Enviado al frontend para activar precios de suscriptor
       }
     });
   } catch (error) {
@@ -395,7 +406,10 @@ router.put("/me", protect, upload.single("profileImage"), async (req, res) => {
       return res.status(404).json({ message: "Usuario no encontrado" });
     }
 
-    res.json(user);
+    const userObj = user.toObject();
+    userObj.isSubscriber = userObj.isSubscriber === true || userObj.subscription?.isActive === true;
+
+    res.json(userObj);
   } catch (error) {
     console.error("❌ Update profile error:", error);
     res.status(500).json({ message: "Error al actualizar perfil" });
@@ -420,7 +434,10 @@ router.put("/me/experience", protect, async (req, res) => {
       new: true
     }).select("-password");
 
-    res.json(user);
+    const userObj = user.toObject();
+    userObj.isSubscriber = userObj.isSubscriber === true || userObj.subscription?.isActive === true;
+
+    res.json(userObj);
   } catch (error) {
     console.error("❌ Experience profile error:", error);
     res.status(500).json({ message: "Error al guardar perfil de experiencia" });
@@ -467,6 +484,7 @@ router.post("/oauth/google", async (req, res) => {
         isVerified: true,
         profileImage: picture || "",
         interests: ["Social"],
+        isSubscriber: false,
         subscription: { isActive: false }
       });
     } else if (!user.isVerified) {
@@ -475,6 +493,7 @@ router.post("/oauth/google", async (req, res) => {
     }
 
     const appToken = generateToken(user);
+    const activeSubscriberStatus = user.isSubscriber === true || user.subscription?.isActive === true || user.roles?.includes("admin");
 
     return res.json({
       token: appToken,
@@ -486,7 +505,8 @@ router.post("/oauth/google", async (req, res) => {
         email: user.email,
         profileImage: user.profileImage,
         isVerified: user.isVerified,
-        subscription: user.subscription
+        subscription: user.subscription,
+        isSubscriber: activeSubscriberStatus
       }
     });
   } catch (error) {
