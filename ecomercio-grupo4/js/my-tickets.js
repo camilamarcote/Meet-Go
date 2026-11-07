@@ -74,7 +74,22 @@ function renderMyTickets(tickets) {
     const eventName = eventObj.name || eventObj.title || "Evento de Meet & Go";
     
     // Formatear fecha y hora del evento
-    const eventDate = eventObj.date ? new Date(eventObj.date).toLocaleDateString(undefined, { day: 'numeric', month: 'long' }) : "";
+   // 🗓️ Corrección de zona horaria para fechas en formato "YYYY-MM-DD"
+    let eventDate = "";
+    if (eventObj.date) {
+      // Si la fecha viene como "2026-10-15" o similar
+      const parts = eventObj.date.split("T")[0].split("-");
+      if (parts.length === 3) {
+        const year = parseInt(parts[0], 10);
+        const month = parseInt(parts[1], 10) - 1; // Los meses en JS van de 0 a 11
+        const day = parseInt(parts[2], 10);
+        
+        const localDate = new Date(year, month, day);
+        eventDate = localDate.toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
+      } else {
+        eventDate = new Date(eventObj.date).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
+      }
+    }
     const eventTime = eventObj.time || "";
 
     // Construcción de ubicación (barrio, departamento)
