@@ -7,7 +7,6 @@ import crypto from "crypto";
 import User from "../models/User.js";
 import { protect } from "../middlewares/auth.js";
 import { generateToken } from "../utils/jwt.js";
-import { sendVerificationEmail } from "../utils/sendverificationemail.js";
 import { sendResetPasswordEmail } from "../utils/sendResetPasswordEmail.js";
 import cloudinary from "../config/cloudinary.js";
 
@@ -50,9 +49,11 @@ router.get("/me", protect, async (req, res) => {
       return res.status(404).json({ message: "Usuario no encontrado" });
     }
 
-    // Convertimos a objeto plano para inyectar la bandera de suscriptor calculada si hace falta
     const userObj = user.toObject();
-    userObj.isSubscriber = userObj.isSubscriber === true || userObj.subscription?.isActive === true;
+    userObj.isSubscriber =
+      userObj.isSubscriber === true ||
+      userObj.subscription?.isActive === true ||
+      userObj.roles?.includes("admin");
 
     res.json(userObj);
   } catch (error) {
@@ -80,7 +81,7 @@ router.delete("/me", protect, async (req, res) => {
 });
 
 /* =============================
-   📝 REGISTER
+   📝 REGISTER (FRICCIÓN MÍNIMA)
 ============================= */
 router.post("/register", upload.single("profileImage"), async (req, res) => {
   try {
@@ -95,29 +96,39 @@ router.post("/register", upload.single("profileImage"), async (req, res) => {
       interests
     } = req.body;
 
-    if (!firstName || !lastName || !email || !password || !age) {
-      return res.status(400).json({ message: "Todos los campos obligatorios deben estar completos" });
+    const cleanFirstName = (firstName || "").trim();
+    const cleanLastName = (lastName || "").trim();
+    const cleanEmail = (email || "").trim().toLowerCase();
+    const cleanUsername = (username || cleanEmail).trim().toLowerCase();
+
+    if (!cleanFirstName || !cleanLastName || !cleanEmail || !password || !age) {
+      return res.status(400).json({
+        message: "Todos los campos obligatorios deben estar completos"
+      });
     }
 
-    const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
-    if (!passwordRegex.test(password)) {
+    // Regla más amigable para móvil y web: mínimo 8 caracteres (sin exigir símbolo especial obligatorio)
+    if (String(password).length < 8) {
       return res.status(400).json({
-        message: "La contraseña debe tener mínimo 8 caracteres, mayúscula, minúscula, número y carácter especial"
+        message: "La contraseña debe tener al menos 8 caracteres"
       });
     }
 
     const exists = await User.findOne({
-      $or: [{ email }, { username: username || email }]
+      $or: [{ email: cleanEmail }, { username: cleanUsername }]
     });
 
     if (exists) {
-      return res.status(400).json({ message: "El email o usuario ya está registrado" });
+      return res.status(400).json({
+        message: "El email o usuario ya está registrado"
+      });
     }
 
     let parsedInterests = [];
     if (interests) {
       try {
-        parsedInterests = typeof interests === "string" ? JSON.parse(interests) : interests;
+        parsedInterests =
+          typeof interests === "string" ? JSON.parse(interests) : interests;
       } catch (e) {
         parsedInterests = [];
       }
@@ -138,14 +149,14 @@ router.post("/register", upload.single("profileImage"), async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, 10);
 
     const user = await User.create({
-      firstName,
-      lastName,
-      username: username || email,
-      email,
-      phone: phone || "",
+      firstName: cleanFirstName,
+      lastName: cleanLastName,
+      username: cleanUsername,
+      email: cleanEmail,
+      phone: (phone || "").trim(),
       isPhoneVerified: false,
       password: hashedPassword,
-      age: parseInt(age),
+      age: parseInt(age, 10),
       nationality: "Uruguay",
       department: "",
       interests: parsedInterests,
@@ -154,14 +165,23 @@ router.post("/register", upload.single("profileImage"), async (req, res) => {
       style: "",
       bio: "",
       profileImage: profileImageUrl,
-      isVerified: true,
+      isVerified: true, // 👈 Acceso directo sin bloquear al usuario
       roles: ["user"],
-      isSubscriber: false, // 👈 Inicializado explícitamente
+      isSubscriber: false,
       subscription: { isActive: false },
       experienceProfile: {
         completed: false,
-        icebreakers: { favoriteMovie: "", favoriteSong: "", favoriteFood: "", dreamTrip: "" },
-        socialStyle: { groupPreference: "", conversationStyle: "", initiatesConversation: "" },
+        icebreakers: {
+          favoriteMovie: "",
+          favoriteSong: "",
+          favoriteFood: "",
+          dreamTrip: ""
+        },
+        socialStyle: {
+          groupPreference: "",
+          conversationStyle: "",
+          initiatesConversation: ""
+        },
         expectations: { lookingFor: [], discomforts: [] }
       }
     });
@@ -179,9 +199,10 @@ router.post("/register", upload.single("profileImage"), async (req, res) => {
         email: user.email,
         phone: user.phone,
         profileImage: user.profileImage,
+        isVerified: true,
         roles: user.roles,
         subscription: user.subscription,
-        isSubscriber: false // 👈 Sincronizado para el navegador
+        isSubscriber: false
       }
     });
   } catch (error) {
@@ -201,8 +222,10 @@ router.post("/login", async (req, res) => {
       return res.status(400).json({ message: "Faltan credenciales" });
     }
 
+    const cleanIdentifier = String(user).trim().toLowerCase();
+
     const foundUser = await User.findOne({
-      $or: [{ email: user }, { username: user }]
+      $or: [{ email: cleanIdentifier }, { username: cleanIdentifier }]
     }).select("+password");
 
     if (!foundUser) {
@@ -216,8 +239,10 @@ router.post("/login", async (req, res) => {
 
     const token = generateToken(foundUser);
 
-    // 🎯 Bandera unificada para evaluar si tiene suscripción activa o rol admin
-    const activeSubscriberStatus = foundUser.isSubscriber === true || foundUser.subscription?.isActive === true || foundUser.roles?.includes("admin");
+    const activeSubscriberStatus =
+      foundUser.isSubscriber === true ||
+      foundUser.subscription?.isActive === true ||
+      foundUser.roles?.includes("admin");
 
     res.json({
       token,
@@ -231,9 +256,10 @@ router.post("/login", async (req, res) => {
         isPhoneVerified: foundUser.isPhoneVerified,
         profileImage: foundUser.profileImage,
         isOrganizer: foundUser.isOrganizer,
+        isVerified: foundUser.isVerified,
         roles: foundUser.roles,
         subscription: foundUser.subscription,
-        isSubscriber: activeSubscriberStatus // 👈 Enviado al frontend para activar precios de suscriptor
+        isSubscriber: activeSubscriberStatus
       }
     });
   } catch (error) {
@@ -243,7 +269,7 @@ router.post("/login", async (req, res) => {
 });
 
 /* =============================
-   ✅ VERIFY ACCOUNT (EMAIL)
+   ✅ VERIFY ACCOUNT (EMAIL - RETROCOMPATIBILIDAD)
 ============================= */
 router.get("/verify", async (req, res) => {
   const frontendUrl = process.env.FRONT_URL || "https://meetandgof.netlify.app";
@@ -280,13 +306,13 @@ router.get("/verify", async (req, res) => {
 ============================= */
 router.post("/forgot-password", async (req, res) => {
   try {
-    const { email } = req.body;
+    const cleanEmail = (req.body.email || "").trim().toLowerCase();
 
-    if (!email) {
+    if (!cleanEmail) {
       return res.status(400).json({ message: "Email requerido" });
     }
 
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: cleanEmail });
 
     if (!user) {
       return res.json({ message: "Si el email existe, se enviará un enlace" });
@@ -318,11 +344,9 @@ router.post("/reset-password", async (req, res) => {
       return res.status(400).json({ message: "Datos incompletos" });
     }
 
-    const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
-
-    if (!passwordRegex.test(password)) {
+    if (String(password).length < 8) {
       return res.status(400).json({
-        message: "La contraseña no cumple los requisitos"
+        message: "La contraseña debe tener al menos 8 caracteres"
       });
     }
 
@@ -356,7 +380,7 @@ router.put("/me", protect, upload.single("profileImage"), async (req, res) => {
     const updates = {
       firstName: req.body.firstName,
       lastName: req.body.lastName,
-      age: req.body.age ? parseInt(req.body.age) : undefined,
+      age: req.body.age ? parseInt(req.body.age, 10) : undefined,
       nationality: req.body.nationality,
       department: req.body.department,
       phone: req.body.phone,
@@ -407,7 +431,10 @@ router.put("/me", protect, upload.single("profileImage"), async (req, res) => {
     }
 
     const userObj = user.toObject();
-    userObj.isSubscriber = userObj.isSubscriber === true || userObj.subscription?.isActive === true;
+    userObj.isSubscriber =
+      userObj.isSubscriber === true ||
+      userObj.subscription?.isActive === true ||
+      userObj.roles?.includes("admin");
 
     res.json(userObj);
   } catch (error) {
@@ -435,7 +462,10 @@ router.put("/me/experience", protect, async (req, res) => {
     }).select("-password");
 
     const userObj = user.toObject();
-    userObj.isSubscriber = userObj.isSubscriber === true || userObj.subscription?.isActive === true;
+    userObj.isSubscriber =
+      userObj.isSubscriber === true ||
+      userObj.subscription?.isActive === true ||
+      userObj.roles?.includes("admin");
 
     res.json(userObj);
   } catch (error) {
@@ -470,15 +500,16 @@ router.post("/oauth/google", async (req, res) => {
       return res.status(400).json({ message: "No se pudo obtener el email de Google" });
     }
 
-    let user = await User.findOne({ email });
+    const cleanEmail = email.trim().toLowerCase();
+    let user = await User.findOne({ email: cleanEmail });
 
     if (!user) {
       const randomSuffix = crypto.randomBytes(3).toString("hex");
       user = await User.create({
         firstName: given_name || "Usuario",
         lastName: family_name || "Google",
-        username: `${email.split("@")[0]}_${randomSuffix}`,
-        email: email,
+        username: `${cleanEmail.split("@")[0]}_${randomSuffix}`,
+        email: cleanEmail,
         password: await bcrypt.hash(crypto.randomBytes(16).toString("hex"), 10),
         age: 18,
         isVerified: true,
@@ -493,7 +524,10 @@ router.post("/oauth/google", async (req, res) => {
     }
 
     const appToken = generateToken(user);
-    const activeSubscriberStatus = user.isSubscriber === true || user.subscription?.isActive === true || user.roles?.includes("admin");
+    const activeSubscriberStatus =
+      user.isSubscriber === true ||
+      user.subscription?.isActive === true ||
+      user.roles?.includes("admin");
 
     return res.json({
       token: appToken,

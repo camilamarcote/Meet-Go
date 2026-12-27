@@ -9,19 +9,23 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   form.addEventListener("submit", async (e) => {
-    e.preventDefault(); // Evita que la página se limpie/recargue al fallar
+    e.preventDefault();
 
     /* ============================
         ⚖️ VALIDACIÓN TÉRMINOS Y PRIVACIDAD
        ============================ */
-    const termsCheckbox = form.querySelector("input[name='terms']") || document.getElementById("termsCheckbox");
+    const termsCheckbox =
+      form.querySelector("input[name='terms']") ||
+      document.getElementById("termsCheckbox");
     if (termsCheckbox && !termsCheckbox.checked) {
-      alert("❌ Debes aceptar los Términos y Condiciones y la Política de Privacidad para registrarte.");
+      alert(
+        "❌ Debes aceptar los Términos y Condiciones y la Política de Privacidad para registrarte."
+      );
       return;
     }
 
     /* ============================
-        🔐 VALIDACIÓN PASSWORD
+        🔐 VALIDACIÓN PASSWORD (FRICCIÓN MÍNIMA)
        ============================ */
     const passwordInput = form.querySelector("input[name='password']");
     if (!passwordInput) {
@@ -30,10 +34,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const password = passwordInput.value;
 
-    const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
-
-    if (!passwordRegex.test(password)) {
-      alert("La contraseña debe tener mínimo 8 caracteres, mayúscula, minúscula, número y símbolo");
+    if (password.length < 8) {
+      alert("La contraseña debe tener al menos 8 caracteres.");
       return;
     }
 
@@ -43,11 +45,13 @@ document.addEventListener("DOMContentLoaded", () => {
     const firstName = form.querySelector("input[name='firstName']").value;
     const lastName = form.querySelector("input[name='lastName']").value;
     const email = form.querySelector("input[name='email']").value;
-    const age = parseInt(form.querySelector("input[name='age']").value);
+    const age = parseInt(form.querySelector("input[name='age']").value, 10);
     const phone = form.querySelector("input[name='phone']").value;
 
     const usernameInput = form.querySelector("input[name='username']");
-    const username = usernameInput ? usernameInput.value.trim() : email.split('@')[0];
+    const username = usernameInput
+      ? usernameInput.value.trim()
+      : email.split("@")[0];
 
     const nationality = form.querySelector("[name='nationality']")?.value || "";
     const department = form.querySelector("[name='department']")?.value || "";
@@ -59,7 +63,7 @@ document.addEventListener("DOMContentLoaded", () => {
        ============================ */
     const interests = Array.from(
       document.querySelectorAll("input[name='interests']:checked")
-    ).map(i => i.value);
+    ).map((i) => i.value);
 
     if (interests.length === 0) {
       alert("Por favor, selecciona al menos un interés");
@@ -69,7 +73,7 @@ document.addEventListener("DOMContentLoaded", () => {
     /* ============================
         📌 VALIDACIONES EXTRAS
        ============================ */
-    if (age < 18) {
+    if (Number.isNaN(age) || age < 18) {
       alert("Debes tener al menos 18 años para registrarte");
       return;
     }
@@ -85,31 +89,26 @@ document.addEventListener("DOMContentLoaded", () => {
     const userData = {
       firstName: firstName.trim(),
       lastName: lastName.trim(),
-      username: username,
+      username,
       email: email.trim().toLowerCase(),
-      password: password,
-      age: age,
+      password,
+      age,
       phone: phone.trim(),
-      interests: interests,
-      nationality: nationality,
-      department: department,
-      personality: personality,
-      bio: bio,
-      acceptedTerms: true // 👈 Se envía la confirmación de aceptación al servidor
+      interests,
+      nationality,
+      department,
+      personality,
+      bio,
+      acceptedTerms: true,
     };
 
-    console.log("📤 Enviando datos de registro a:", `${API_URL}/api/users/register`);
-
     try {
-      /* ============================
-          🚀 ENVIAR AL BACKEND
-         ============================ */
       const response = await fetch(`${API_URL}/api/users/register`, {
         method: "POST",
         headers: {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
         },
-        body: JSON.stringify(userData)
+        body: JSON.stringify(userData),
       });
 
       const data = await response.json();
@@ -117,9 +116,9 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!response.ok) {
         if (data.message) {
           if (data.message.includes("email") || data.message.includes("Email")) {
-            alert("❌ Este email ya está registrado. Por favor, usa otro email o inicia sesión.");
-          } else if (data.message.includes("contraseña")) {
-            alert(`❌ ${data.message}`);
+            alert(
+              "❌ Este email ya está registrado. Por favor, usa otro email o inicia sesión."
+            );
           } else {
             alert(`❌ Error: ${data.message}`);
           }
@@ -129,19 +128,19 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
 
-      // Registro exitoso
       localStorage.removeItem("token");
       localStorage.removeItem("currentUser");
 
       alert("🎉 ¡Registro exitoso!");
-      
+
       setTimeout(() => {
         window.location.href = "login.html?registered=true";
       }, 1500);
-
     } catch (error) {
       console.error("❌ Error de conexión:", error);
-      alert("❌ No se pudo conectar con el servidor. Por favor, verifica tu conexión a internet e intenta de nuevo.");
+      alert(
+        "❌ No se pudo conectar con el servidor. Por favor, verifica tu conexión a internet e intenta de nuevo."
+      );
     }
   });
 });
