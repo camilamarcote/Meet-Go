@@ -2,13 +2,16 @@ import express from "express";
 import crypto from "crypto";
 import Event from "../models/event.js";
 import EventTicket from "../models/eventTicket.js";
-import User from "../models/User.js"; 
+import User from "../models/User.js";
 import { protect } from "../middlewares/auth.js";
-import { generateTicketQR } from "../utils/subscriptionQr.js"; 
+import { generateTicketQR } from "../utils/subscriptionQr.js";
 import { appendTicketsToSheet } from "../services/googleSheetsService.js";
 import { syncContactToHubSpot } from "../services/hubspotService.js";
 
 const router = express.Router();
+
+const EVENT_POPULATE_FIELDS =
+  "name title price altPrice date time department neighborhood image";
 
 // Middleware opcional para permitir compras tanto de registrados como de invitados
 const protectOptional = (req, res, next) => {
@@ -17,6 +20,32 @@ const protectOptional = (req, res, next) => {
   }
   next();
 };
+
+function formatTicketResponse(ticketDoc, fallbackUser = null) {
+  const t = ticketDoc.toObject ? ticketDoc.toObject() : ticketDoc;
+  const ev = t.event && typeof t.event === "object" ? t.event : null;
+  const u = (t.user && typeof t.user === "object" ? t.user : null) || fallbackUser;
+
+  const beneficiaryName =
+    t.guestName && t.guestName.trim() !== ""
+      ? t.guestName.trim()
+      : `${u?.firstName || ""} ${u?.lastName || ""}`.trim() ||
+        u?.username ||
+        "Titular de la cuenta";
+
+  return {
+    ...t,
+    event: ev,
+    eventId: ev?._id || t.event || null,
+    eventName: ev?.name || ev?.title || t.eventName || null,
+    eventDate: ev?.date || null,
+    eventTime: ev?.time || null,
+    eventDepartment: ev?.department || null,
+    eventNeighborhood: ev?.neighborhood || null,
+    eventImage: ev?.image || null,
+    beneficiaryName,
+  };
+}
 
 // ========================================================
 // 🔍 VERIFICACIÓN PÚBLICA DE ESTADO DEL TICKET (PARA EL QR)
@@ -31,11 +60,15 @@ router.get("/status/:ticketId", async (req, res) => {
       return res.status(404).json({ error: "Ticket no encontrado" });
     }
 
-    const eventObj = ticket.event || {};
+    const eventObj = ticket.event && typeof ticket.event === "object" ? ticket.event : {};
     const eventName = eventObj.name || eventObj.title || ticket.eventName || "Evento Meet & Go";
-    
-    const eventDate = eventObj.date 
-      ? new Date(eventObj.date).toLocaleDateString("es-UY", { day: 'numeric', month: 'long', year: 'numeric' })
+
+    const eventDate = eventObj.date
+      ? new Date(eventObj.date).toLocaleDateString("es-UY", {
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        })
       : "Fecha no especificada";
 
     let holderName = "Titular de la cuenta";
@@ -49,7 +82,7 @@ router.get("/status/:ticketId", async (req, res) => {
     return res.json({
       nombre: holderName,
       evento: eventName,
-      fecha: eventDate
+      fecha: eventDate,
     });
   } catch (error) {
     console.error("❌ Error verificando ticket:", error);
@@ -65,11 +98,38 @@ router.post("/events/:eventId/tickets", protectOptional, async (req, res) => {
     const { eventId } = req.params;
     const { guestEmail, guestName, guestPhone, isGuest, quantity, overridePrice } = req.body;
 
-    const cantidadAComprar = parseInt(quantity) || 1;
-
     const evento = await Event.findById(eventId);
     if (!evento) {
       return res.status(404).json({ message: "Evento no encontrado" });
+    }
+
+    // 🕵️‍♂️ RECOGER EL ESTADO ACTUALIZADO DEL USUARIO DESDE MONGO
+    let esSuscriptorValido = false;
+    let usuarioEnDb = null;
+    if (req.user && req.user._id) {
+      usuarioEnDb = await User.findById(req.user._id);
+      esSuscriptorValido = Boolean(
+        usuarioEnDb &&
+          (usuarioEnDb.isSubscriber === true ||
+            usuarioEnDb.subscription?.isActive === true ||
+            usuarioEnDb.roles?.includes("admin"))
+      );
+    }
+
+    // ✅ Límite de 1 sola entrada para suscriptores (también protegido en backend)
+    const cantidadSolicitada = parseInt(quantity, 10) || 1;
+    const cantidadAComprar = esSuscriptorValido ? 1 : Math.max(1, cantidadSolicitada);
+
+    if (esSuscriptorValido && req.user?._id) {
+      const existingTicket = await EventTicket.findOne({
+        user: req.user._id,
+        event: eventId,
+      });
+      if (existingTicket) {
+        return res.status(409).json({
+          message: "Ya utilizaste tu entrada de suscriptor para este evento.",
+        });
+      }
     }
 
     // Validar cupos si el evento tiene límite de capacidad
@@ -80,20 +140,7 @@ router.post("/events/:eventId/tickets", protectOptional, async (req, res) => {
       }
     }
 
-    // 🕵️‍♂️ RECOGER EL ESTADO ACTUALIZADO DEL USUARIO DESDE MONGO
-    let esSuscriptorValido = false;
-    let usuarioEnDb = null;
-    if (req.user && req.user._id) {
-      usuarioEnDb = await User.findById(req.user._id);
-      esSuscriptorValido = usuarioEnDb && (
-        usuarioEnDb.isSubscriber === true || 
-        usuarioEnDb.subscription?.isActive === true || 
-        usuarioEnDb.roles?.includes("admin")
-      );
-    }
-
-    // 🎯 ASIGNACIÓN DEFINITIVA DEL PRECIO:
-    // Si la llamada frontend pasa un 'overridePrice' (precio con descuento de cupón/suscriptor), lo priorizamos.
+    // 🎯 ASIGNACIÓN DEFINITIVA DEL PRECIO
     let precioFinal = evento.price ?? 0;
     if (overridePrice !== undefined && overridePrice !== null) {
       precioFinal = Number(overridePrice);
@@ -104,7 +151,7 @@ router.post("/events/:eventId/tickets", protectOptional, async (req, res) => {
     // 🛒 ID DE CARRITO ÚNICO
     const idLoteCompra = crypto.randomBytes(12).toString("hex");
     const ticketsCreados = [];
-    const filasParaSheets = []; 
+    const filasParaSheets = [];
 
     let compradorNombre = "";
     let compradorEmail = "";
@@ -119,12 +166,13 @@ router.post("/events/:eventId/tickets", protectOptional, async (req, res) => {
       const ticketData = {
         event: eventId,
         eventName: nombreDelEvento,
-        qrCode: qrUnicoIndividual,  
-        cartId: idLoteCompra,        
+        qrCode: qrUnicoIndividual,
+        cartId: idLoteCompra,
+        accessType: esSuscriptorValido ? "subscription" : "single-event",
         payment: {
-          status: "pending",
-          amount: precioFinal 
-        }
+          status: precioFinal === 0 ? "free" : "pending",
+          amount: precioFinal,
+        },
       };
 
       // Manejo de roles (Invitado vs Registrado)
@@ -141,7 +189,10 @@ router.post("/events/:eventId/tickets", protectOptional, async (req, res) => {
         ticketData.user = req.user._id;
         ticketData.isGuest = false;
 
-        compradorNombre = `${usuarioEnDb?.firstName || ''} ${usuarioEnDb?.lastName || ''}`.trim() || usuarioEnDb?.username || "Usuario Registrado";
+        compradorNombre =
+          `${usuarioEnDb?.firstName || ""} ${usuarioEnDb?.lastName || ""}`.trim() ||
+          usuarioEnDb?.username ||
+          "Usuario Registrado";
         compradorEmail = usuarioEnDb?.email || "";
         compradorTelefono = usuarioEnDb?.phone || "";
       }
@@ -155,7 +206,8 @@ router.post("/events/:eventId/tickets", protectOptional, async (req, res) => {
 
       // 3. Guardar ticket en Base de Datos
       await nuevoTicket.save();
-      ticketsCreados.push(nuevoTicket);
+      await nuevoTicket.populate("event", EVENT_POPULATE_FIELDS);
+      ticketsCreados.push(formatTicketResponse(nuevoTicket, usuarioEnDb));
 
       // 🟢 Armar la fila para Google Sheets
       filasParaSheets.push([
@@ -165,13 +217,13 @@ router.post("/events/:eventId/tickets", protectOptional, async (req, res) => {
         compradorEmail,
         nombreDelEvento,
         precioFinal,
-        "Pendiente de Pago"
+        precioFinal === 0 ? "Gratis" : "Pendiente de Pago",
       ]);
     }
 
     // 🔥 ACTUALIZACIÓN DE CUPOS
     await Event.findByIdAndUpdate(eventId, {
-      $inc: { ticketsSold: cantidadAComprar }
+      $inc: { ticketsSold: cantidadAComprar },
     });
 
     // 📊 ENVIAR A GOOGLE SHEETS
@@ -195,11 +247,17 @@ router.post("/events/:eventId/tickets", protectOptional, async (req, res) => {
       });
     }
 
-    console.log(`✅ [BACKEND] Creados con éxito ${cantidadAComprar} tickets (Monto unitario: $${precioFinal}) para lote: ${idLoteCompra}`);
+    console.log(
+      `✅ [BACKEND] Creados con éxito ${cantidadAComprar} tickets (Monto unitario: $${precioFinal}) para lote: ${idLoteCompra}`
+    );
 
     return res.status(201).json({ tickets: ticketsCreados });
-
   } catch (error) {
+    if (error?.code === 11000) {
+      return res.status(409).json({
+        message: "Ya tenés una entrada registrada para este evento.",
+      });
+    }
     console.error("❌ Error creando lote de tickets:", error);
     return res.status(500).json({ message: "Error interno al procesar la reserva de pases" });
   }
@@ -215,11 +273,11 @@ router.get("/tickets", protect, async (req, res) => {
     }
 
     const tickets = await EventTicket.find()
-      .populate("event", "name title price altPrice date time department neighborhood") 
+      .populate("event", EVENT_POPULATE_FIELDS)
       .populate("user", "firstName lastName username email phone")
       .sort({ createdAt: -1 });
 
-    return res.json(tickets);
+    return res.json(tickets.map((t) => formatTicketResponse(t)));
   } catch (error) {
     console.error("❌ Error al obtener el listado global de tickets:", error);
     return res.status(500).json({ message: "Error interno del servidor al procesar la lista" });
@@ -235,21 +293,19 @@ router.get("/my", protect, async (req, res) => {
     const userEmail = req.user.email;
 
     const query = {
-      $or: [
-        { user: userId }
-      ]
+      $or: [{ user: userId }],
     };
 
     if (userEmail) {
-      query.$or.push({ guestEmail: userEmail });
+      query.$or.push({ guestEmail: userEmail.toLowerCase() });
     }
 
     const tickets = await EventTicket.find(query)
-      .populate("event", "name title price date time department neighborhood image") 
+      .populate("event", EVENT_POPULATE_FIELDS)
       .populate("user", "firstName lastName username email")
       .sort({ createdAt: -1 });
 
-    return res.json(tickets);
+    return res.json(tickets.map((t) => formatTicketResponse(t, req.user)));
   } catch (error) {
     console.error("❌ Error al obtener los tickets del usuario:", error);
     return res.status(500).json({ message: "Error interno al recuperar tus pases." });
